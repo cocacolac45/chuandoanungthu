@@ -1,6 +1,23 @@
+@'
 .venv/
+venv/
+env/
 __pycache__/
-.pytest_cache/
 *.pyc
-.env
+*.pyo
+.pytest_cache/
 .idea/
+.vscode/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+'@ | Set-Content .gitignore -Encoding ascii
+/a/
+/backup_ui/

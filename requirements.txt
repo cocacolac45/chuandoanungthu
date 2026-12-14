@@ -1,8 +1,7 @@
-fastapi
-uvicorn[standard]
-numpy
-scikit-learn
-joblib
-pydantic
-pytest
-httpx
+fastapi==0.142.2
+uvicorn==0.56.0
+numpy==2.5.3
+scipy==1.18.1
+scikit-learn==1.9.1
+joblib==1.6.0
+pydantic==2.13.5
