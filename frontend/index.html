@@ -1,8 +1,8 @@
-﻿
 <!DOCTYPE html>
 <html lang="vi">
 
 <head>
+
     <meta charset="UTF-8">
 
     <meta name="viewport"
@@ -12,20 +12,46 @@
 
     <link rel="stylesheet"
           href="/static/css/style.css?v=20261214205505">
+
+    <style>
+
+        .history-toolbar button:disabled,
+        .history-toolbar select:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .logout-btn:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+    </style>
+
 </head>
 
 <body>
 
+<!-- =====================================
+                 HEADER
+====================================== -->
+
 <header class="header">
+
     <div class="container header-inner">
 
         <div class="brand">
+
             <div class="brand-icon">+</div>
 
             <div>
+
                 <h1>BreastCare AI</h1>
+
                 <p>Hệ thống hỗ trợ chẩn đoán ung thư vú</p>
+
             </div>
+
         </div>
 
         <div class="header-account">
@@ -41,7 +67,9 @@
 
                 <div class="user-avatar"
                      id="userAvatar">
+
                     U
+
                 </div>
 
                 <div class="user-details">
@@ -49,7 +77,9 @@
                     <small>Xin chào</small>
 
                     <strong id="userFullName">
-                        Người dùng
+
+                        Đang tải...
+
                     </strong>
 
                 </div>
@@ -57,7 +87,8 @@
             </div>
 
             <button id="logoutBtn"
-                    class="logout-btn">
+                    class="logout-btn"
+                    type="button">
 
                 Đăng xuất
 
@@ -66,87 +97,144 @@
         </div>
 
     </div>
+
 </header>
 
+
+<!-- =====================================
+                 NAVBAR
+====================================== -->
+
 <nav class="navbar">
+
     <div class="container nav-inner">
 
         <a href="#overview">Tổng quan</a>
+
         <a href="#analysis">Phân tích mẫu</a>
+
         <a href="#model">Mô hình</a>
+
         <a href="#result">Kết quả</a>
+
         <a href="#history">Lịch sử</a>
 
     </div>
+
 </nav>
+
 
 <main class="container">
 
-    <!-- 01. TỔNG QUAN -->
+
+    <!-- =================================
+              01. TỔNG QUAN
+    ================================== -->
 
     <section id="overview">
 
         <div class="hero">
 
             <span class="eyebrow">
+
                 MACHINE LEARNING · HEALTHCARE
+
             </span>
 
             <h2>
+
                 Hỗ trợ phân loại khối u tuyến vú
+
             </h2>
 
             <p>
-                Ứng dụng thuật toán Support Vector Machine trong phân loại khối u lành tính và ác tính trên bộ dữ liệu Wisconsin Diagnostic Breast Cancer.
+
+                Ứng dụng thuật toán Support Vector
+                Machine trong phân loại khối u lành
+                tính và ác tính trên bộ dữ liệu
+                Wisconsin Diagnostic Breast Cancer.
+
             </p>
 
-            <a href="#analysis" class="btn btn-primary">
+            <a href="#analysis"
+               class="btn btn-primary">
+
                 Bắt đầu phân tích
+
             </a>
 
         </div>
 
+
+        <!-- THỐNG KÊ DỮ LIỆU -->
+
         <div class="stats-grid">
 
             <div class="stat-card">
+
                 <span>Mẫu dữ liệu</span>
+
                 <strong>569</strong>
+
             </div>
 
             <div class="stat-card">
+
                 <span>Đặc trưng</span>
+
                 <strong>30</strong>
+
             </div>
 
             <div class="stat-card">
+
                 <span>Kernel SVM</span>
+
                 <strong>4</strong>
+
             </div>
 
             <div class="stat-card">
+
                 <span>Nhóm phân loại</span>
+
                 <strong>2</strong>
+
             </div>
 
         </div>
+
+
+        <!-- PHÂN BỐ DỮ LIỆU -->
 
         <div class="panel distribution-panel">
 
             <h3>Phân bố bộ dữ liệu</h3>
 
             <div class="distribution-bar">
-                <div class="benign-part" style="width:62.74%">
+
+                <div class="benign-part"
+                     style="width:62.74%">
+
                     62.74%
+
                 </div>
 
-                <div class="malignant-part" style="width:37.26%">
+                <div class="malignant-part"
+                     style="width:37.26%">
+
                     37.26%
+
                 </div>
+
             </div>
 
             <div class="distribution-labels">
+
                 <span>357 mẫu lành tính</span>
+
                 <span>212 mẫu ác tính</span>
+
             </div>
 
         </div>
@@ -154,61 +242,114 @@
     </section>
 
 
-    <!-- 02. PHÂN TÍCH MẪU -->
+    <!-- =================================
+              02. PHÂN TÍCH MẪU
+    ================================== -->
 
     <section id="analysis" class="panel">
 
         <div class="section-heading">
+
             <span class="section-number">02</span>
 
             <div>
+
                 <h2>Phân tích mẫu</h2>
-                <p>Nhập hoặc lựa chọn dữ liệu đầu vào.</p>
+
+                <p>
+
+                    Nhập hoặc lựa chọn dữ liệu đầu vào.
+
+                </p>
+
             </div>
+
         </div>
+
+
+        <!-- SAMPLE TOOLBAR -->
 
         <div class="sample-toolbar">
 
             <button class="btn btn-primary"
-                    id="sampleBenign">
+                    id="sampleBenign"
+                    type="button">
+
                 Lấy mẫu lành tính
+
             </button>
 
             <button class="btn btn-secondary"
-                    id="sampleMalignant">
+                    id="sampleMalignant"
+                    type="button">
+
                 Lấy mẫu ác tính
+
             </button>
 
             <button class="btn btn-random"
-                    id="sampleRandom">
+                    id="sampleRandom"
+                    type="button">
+
                 Lấy mẫu ngẫu nhiên
+
             </button>
 
             <button class="btn btn-outline"
-                    id="clearSample">
+                    id="clearSample"
+                    type="button">
+
                 Nhập mẫu mới
+
             </button>
 
         </div>
+
+
+        <!-- SAMPLE INFORMATION -->
 
         <div class="sample-info">
 
             <div>
+
                 <span>Mã mẫu</span>
-                <strong id="sampleId">Mẫu mới</strong>
+
+                <strong id="sampleId">
+
+                    Mẫu mới
+
+                </strong>
+
             </div>
 
             <div>
+
                 <span>Đặc trưng đã nhập</span>
-                <strong id="featureCount">0 / 30</strong>
+
+                <strong id="featureCount">
+
+                    0 / 30
+
+                </strong>
+
             </div>
 
             <div>
+
                 <span>Nhãn thực tế</span>
-                <strong id="actualLabel">Chưa biết</strong>
+
+                <strong id="actualLabel">
+
+                    Chưa biết
+
+                </strong>
+
             </div>
 
         </div>
+
+
+        <!-- 30 FEATURES -->
 
         <form id="featureForm">
 
@@ -216,16 +357,24 @@
 
         </form>
 
+
         <div class="section-actions">
-            <a href="#model" class="btn btn-primary">
+
+            <a href="#model"
+               class="btn btn-primary">
+
                 Tiếp tục chọn mô hình
+
             </a>
+
         </div>
 
     </section>
 
 
-    <!-- 03. MÔ HÌNH -->
+    <!-- =================================
+              03. MÔ HÌNH SVM
+    ================================== -->
 
     <section id="model" class="panel">
 
@@ -234,13 +383,26 @@
             <span class="section-number">03</span>
 
             <div>
+
                 <h2>Lựa chọn mô hình</h2>
-                <p>Chọn Kernel và điều chỉnh siêu tham số.</p>
+
+                <p>
+
+                    Chọn Kernel và điều chỉnh siêu tham số.
+
+                </p>
+
             </div>
 
         </div>
 
+
+        <!-- KERNEL SELECTION -->
+
         <div class="kernel-grid">
+
+
+            <!-- LINEAR -->
 
             <label class="kernel-card">
 
@@ -249,9 +411,13 @@
                        value="linear">
 
                 <strong>Linear</strong>
+
                 <span>Hàm nhân tuyến tính</span>
 
             </label>
+
+
+            <!-- POLYNOMIAL -->
 
             <label class="kernel-card">
 
@@ -260,9 +426,13 @@
                        value="poly">
 
                 <strong>Polynomial</strong>
+
                 <span>Hàm nhân đa thức</span>
 
             </label>
+
+
+            <!-- RBF -->
 
             <label class="kernel-card">
 
@@ -272,9 +442,13 @@
                        checked>
 
                 <strong>RBF</strong>
+
                 <span>Hàm nhân Gaussian</span>
 
             </label>
+
+
+            <!-- SIGMOID -->
 
             <label class="kernel-card">
 
@@ -283,76 +457,171 @@
                        value="sigmoid">
 
                 <strong>Sigmoid</strong>
+
                 <span>Hàm nhân sigmoid</span>
 
             </label>
 
         </div>
 
+
+        <!-- HYPERPARAMETERS -->
+
         <div class="parameter-grid">
+
+
+            <!-- C -->
 
             <div class="parameter-item">
 
-                <label for="modelC">Tham số C</label>
+                <label for="modelC">
+
+                    Tham số C
+
+                </label>
 
                 <select id="modelC">
-                    <option value="0.01">0.01</option>
-                    <option value="0.1">0.1</option>
-                    <option value="1">1</option>
-                    <option value="10" selected>10</option>
-                    <option value="100">100</option>
+
+                    <option value="0.01">
+                        0.01
+                    </option>
+
+                    <option value="0.1">
+                        0.1
+                    </option>
+
+                    <option value="1">
+                        1
+                    </option>
+
+                    <option value="10" selected>
+                        10
+                    </option>
+
+                    <option value="100">
+                        100
+                    </option>
+
                 </select>
 
             </div>
 
-            <div class="parameter-item" id="gammaGroup">
 
-                <label for="modelGamma">Gamma</label>
+            <!-- GAMMA -->
+
+            <div class="parameter-item"
+                 id="gammaGroup">
+
+                <label for="modelGamma">
+
+                    Gamma
+
+                </label>
 
                 <select id="modelGamma">
-                    <option value="scale">scale</option>
-                    <option value="auto">auto</option>
-                    <option value="0.0001">0.0001</option>
-                    <option value="0.001" selected>0.001</option>
-                    <option value="0.01">0.01</option>
-                    <option value="0.1">0.1</option>
-                    <option value="1">1</option>
+
+                    <option value="scale">
+                        scale
+                    </option>
+
+                    <option value="auto">
+                        auto
+                    </option>
+
+                    <option value="0.0001">
+                        0.0001
+                    </option>
+
+                    <option value="0.001" selected>
+                        0.001
+                    </option>
+
+                    <option value="0.01">
+                        0.01
+                    </option>
+
+                    <option value="0.1">
+                        0.1
+                    </option>
+
+                    <option value="1">
+                        1
+                    </option>
+
                 </select>
 
             </div>
+
+
+            <!-- DEGREE -->
 
             <div class="parameter-item hidden"
                  id="degreeGroup">
 
-                <label for="modelDegree">Degree</label>
+                <label for="modelDegree">
+
+                    Degree
+
+                </label>
 
                 <select id="modelDegree">
-                    <option value="2">2</option>
-                    <option value="3" selected>3</option>
-                    <option value="4">4</option>
-                    <option value="5">5</option>
+
+                    <option value="2">
+                        2
+                    </option>
+
+                    <option value="3" selected>
+                        3
+                    </option>
+
+                    <option value="4">
+                        4
+                    </option>
+
+                    <option value="5">
+                        5
+                    </option>
+
                 </select>
 
             </div>
 
         </div>
 
+
         <p class="kernel-description"
            id="kernelDescription"></p>
 
+
+        <!-- PREDICTION NOTIFICATION -->
+
         <div id="predictionMessage"
-             class="message hidden"></div>
+             class="message hidden"
+             role="status"
+             aria-live="polite">
+
+        </div>
+
+
+        <!-- MODEL ACTIONS -->
 
         <div class="section-actions">
 
             <button class="btn btn-secondary"
-                    id="resetModel">
+                    id="resetModel"
+                    type="button">
+
                 Cấu hình mặc định
+
             </button>
 
             <button class="btn btn-primary"
-                    id="predictBtn">
+                    id="predictBtn"
+                    type="button"
+                    disabled>
+
                 Thực hiện dự đoán
+
             </button>
 
         </div>
@@ -360,7 +629,9 @@
     </section>
 
 
-    <!-- 04. KẾT QUẢ -->
+    <!-- =================================
+              04. KẾT QUẢ DỰ ĐOÁN
+    ================================== -->
 
     <section id="result" class="panel">
 
@@ -369,19 +640,39 @@
             <span class="section-number">04</span>
 
             <div>
+
                 <h2>Kết quả dự đoán</h2>
-                <p>Phân loại và xác suất của mô hình SVM.</p>
+
+                <p>
+
+                    Phân loại và xác suất của mô hình SVM.
+
+                </p>
+
             </div>
 
         </div>
 
-        <div id="emptyResult" class="empty-state">
+
+        <!-- EMPTY RESULT -->
+
+        <div id="emptyResult"
+             class="empty-state">
+
             Chưa có kết quả dự đoán.
+
         </div>
 
-        <div id="resultContent" class="hidden">
+
+        <!-- RESULT CONTENT -->
+
+        <div id="resultContent"
+             class="hidden">
 
             <div class="result-layout">
+
+
+                <!-- RESULT VISUAL -->
 
                 <div class="result-visual">
 
@@ -391,76 +682,137 @@
                         <div class="ring-center">
 
                             <strong id="resultProbability">
+
                                 --
+
                             </strong>
 
                             <span id="resultRingLabel">
+
                                 --
+
                             </span>
 
                         </div>
 
                     </div>
 
-                    <h3 id="resultLabel">--</h3>
+                    <h3 id="resultLabel">
 
-                    <p id="resultSample">--</p>
+                        --
+
+                    </h3>
+
+                    <p id="resultSample">
+
+                        --
+
+                    </p>
 
                 </div>
 
+
+                <!-- RESULT DETAILS -->
+
                 <div class="result-details">
+
+
+                    <!-- BENIGN PROBABILITY -->
 
                     <div class="probability-card benign">
 
                         <span>Xác suất lành tính</span>
-                        <strong id="benignProbability">--</strong>
+
+                        <strong id="benignProbability">
+
+                            --
+
+                        </strong>
 
                     </div>
+
+
+                    <!-- MALIGNANT PROBABILITY -->
 
                     <div class="probability-card malignant">
 
                         <span>Xác suất ác tính</span>
-                        <strong id="malignantProbability">--</strong>
+
+                        <strong id="malignantProbability">
+
+                            --
+
+                        </strong>
 
                     </div>
+
+
+                    <!-- MODEL CONFIG -->
 
                     <div class="result-config">
 
                         <span>Thông tin mô hình</span>
-                        <strong id="resultConfig">--</strong>
+
+                        <strong id="resultConfig">
+
+                            --
+
+                        </strong>
 
                     </div>
 
+
+                    <!-- HISTORY SAVE STATUS -->
+
                     <p class="small-text"
-                       id="savedStatus"></p>
+                       id="savedStatus"
+                       aria-live="polite">
+
+                    </p>
 
                 </div>
 
             </div>
 
+
+            <!-- RESULT ACTIONS -->
+
             <div class="section-actions">
 
-                <a href="#model" class="btn btn-secondary">
+                <a href="#model"
+                   class="btn btn-secondary">
+
                     Thử mô hình khác
+
                 </a>
 
-                <a href="#history" class="btn btn-primary">
+                <a href="#history"
+                   class="btn btn-primary">
+
                     Xem lịch sử
+
                 </a>
 
             </div>
 
         </div>
 
+
+        <!-- MEDICAL DISCLAIMER -->
+
         <div class="medical-warning">
+
             Kết quả chỉ phục vụ học tập và nghiên cứu,
             không thay thế kết luận chẩn đoán của bác sĩ.
+
         </div>
 
     </section>
 
 
-    <!-- 05. LỊCH SỬ -->
+    <!-- =================================
+              05. LỊCH SỬ DỰ ĐOÁN
+    ================================== -->
 
     <section id="history" class="panel">
 
@@ -469,54 +821,109 @@
             <span class="section-number">05</span>
 
             <div>
+
                 <h2>Lịch sử dự đoán</h2>
-                <p>So sánh các cấu hình trên cùng một mẫu.</p>
+
+                <p>
+
+                    So sánh các cấu hình trên cùng một mẫu.
+
+                </p>
+
             </div>
 
         </div>
 
+
+        <!-- HISTORY TOOLBAR -->
+
         <div class="history-toolbar">
 
-            <select id="historyFilter">
-                <option value="all">Tất cả mẫu</option>
+            <select id="historyFilter"
+                    aria-label="Lọc lịch sử theo mẫu">
+
+                <option value="all">
+
+                    Tất cả mẫu
+
+                </option>
+
             </select>
 
             <button class="btn btn-secondary"
-                    id="exportHistory">
+                    id="exportHistory"
+                    type="button">
+
                 Xuất CSV
+
             </button>
 
             <button class="btn btn-danger"
-                    id="clearHistory">
+                    id="clearHistory"
+                    type="button">
+
                 Xóa lịch sử
+
             </button>
 
         </div>
+
+
+        <!-- HISTORY TABLE -->
 
         <div class="table-wrapper">
 
             <table>
 
                 <thead>
+
                     <tr>
+
                         <th>Thời gian</th>
+
                         <th>Mẫu</th>
+
                         <th>Kernel</th>
+
                         <th>C</th>
+
                         <th>Gamma</th>
+
                         <th>Degree</th>
+
                         <th>Lành tính</th>
+
                         <th>Ác tính</th>
+
                         <th>Dự đoán</th>
+
                         <th>Thao tác</th>
+
                     </tr>
+
                 </thead>
 
-                <tbody id="historyBody"></tbody>
+                <tbody id="historyBody">
+
+                    <tr>
+
+                        <td colspan="10"
+                            class="empty-state">
+
+                            Đang tải lịch sử...
+
+                        </td>
+
+                    </tr>
+
+                </tbody>
 
             </table>
 
         </div>
+
+
+        <!-- MODEL COMPARISON -->
 
         <div id="comparisonPanel"
              class="comparison-panel hidden">
@@ -524,21 +931,32 @@
             <h3>So sánh xác suất dự đoán</h3>
 
             <p class="small-text">
+
                 So sánh các lần dự đoán trên cùng dữ liệu.
+
             </p>
 
             <div id="comparisonBars"></div>
 
+
+            <!-- CHART LEGEND -->
+
             <div class="chart-legend">
 
                 <span>
+
                     <i class="legend-benign"></i>
+
                     Lành tính
+
                 </span>
 
                 <span>
+
                     <i class="legend-malignant"></i>
+
                     Ác tính
+
                 </span>
 
             </div>
@@ -549,8 +967,13 @@
 
 </main>
 
-<script src="/static/js/app.js?v=20261214205505"></script>
+
+<!-- =====================================
+            JAVASCRIPT APPLICATION
+====================================== -->
+
+<script src="/static/js/app.js?v=20261224guest1"></script>
 
 </body>
-</html>
 
+</html>
