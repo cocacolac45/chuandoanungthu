@@ -35,7 +35,6 @@ from sklearn.metrics import (
     roc_curve
 )
 
-
 # ========================================
 # DUONG DAN
 # ========================================
@@ -819,10 +818,6 @@ def predict_interactive(
         )
     }
 
-    # ==================================================
-# AUTHENTICATION
-# ==================================================
-
 from fastapi import Request
 from fastapi.responses import (
     FileResponse,
@@ -833,9 +828,9 @@ from fastapi.responses import (
 from app.auth import (
     router as auth_router,
     init_db,
-    get_current_user
+    get_current_user,
+    is_guest
 )
-
 
 init_db()
 
@@ -870,20 +865,62 @@ async def authentication_middleware(
         "/auth/login",
         "/auth/register",
         "/auth/logout",
+        "/auth/guest",
         "/health",
         "/favicon.ico"
+    }
+
+    guest_routes = {
+        ("GET", "/"),
+        ("GET", "/metadata"),
+        ("GET", "/auth/me"),
+        ("POST", "/predict"),
+        ("POST", "/predict-interactive"),
+        ("POST", "/evaluate")
     }
 
     if (
         path in public_paths
         or path.startswith("/static/")
     ):
-
         return await call_next(request)
 
     user = get_current_user(request)
 
-    if not user:
+    # NGUOI DUNG DA DANG NHAP
+    if user:
+
+        request.state.user = user
+        request.state.is_guest = False
+
+    # CHE DO KHACH
+    elif is_guest(request):
+
+        allowed = (
+            (request.method, path) in guest_routes
+            or (
+                request.method == "GET"
+                and path.startswith("/sample/")
+            )
+        )
+
+        if not allowed:
+
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": (
+                        "Vui lòng đăng nhập "
+                        "để sử dụng chức năng này."
+                    )
+                }
+            )
+
+        request.state.user = None
+        request.state.is_guest = True
+
+    # CHUA CHON CHE DO TRUY CAP
+    else:
 
         if path == "/":
 
@@ -895,11 +932,12 @@ async def authentication_middleware(
         return JSONResponse(
             status_code=401,
             content={
-                "detail": "Vui lòng đăng nhập để sử dụng hệ thống."
+                "detail": (
+                    "Vui lòng đăng nhập "
+                    "hoặc tiếp tục với tư cách khách."
+                )
             }
         )
-
-    request.state.user = user
 
     response = await call_next(request)
 
