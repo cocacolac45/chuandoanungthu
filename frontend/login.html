@@ -14,6 +14,22 @@
     <link rel="stylesheet"
           href="/static/css/style.css?v=auth3">
 
+    <style>
+    
+        .auth-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 6px;
+        }
+    
+        .auth-tab {
+            width: 100%;
+            white-space: nowrap;
+            text-align: center;
+        }
+    
+    </style>
+    
 </head>
 
 <body class="auth-body">
@@ -46,6 +62,12 @@
                         class="auth-tab"
                         type="button">
                     Đăng ký
+                </button>
+
+                <button id="guestTab"
+                        class="auth-tab"
+                        type="button">
+                    Khách
                 </button>
 
             </div>
@@ -228,6 +250,55 @@
                 </button>
 
             </form>
+
+            <div id="guestForm"
+                 class="auth-form hidden">
+            
+                <h2>Trải nghiệm với tư cách khách</h2>
+            
+                <p>
+                    Sử dụng BreastCare AI mà không cần
+                    đăng ký tài khoản.
+                </p>
+            
+                <div style="
+                    padding: 18px;
+                    background: #f0f7ff;
+                    border: 1px solid #dbeafe;
+                    border-radius: 12px;
+                    line-height: 1.9;
+                    margin: 12px 0;
+                ">
+            
+                    <strong>Quyền truy cập của khách</strong>
+            
+                    <p>✓ Phân tích mẫu dữ liệu</p>
+            
+                    <p>✓ Sử dụng 4 Kernel SVM</p>
+            
+                    <p>✓ Xem kết quả dự đoán</p>
+            
+                    <p>✓ Trải nghiệm không cần tài khoản</p>
+            
+                    <p style="color: #64748b;">
+                        Không lưu lịch sử dự đoán cá nhân.
+                    </p>
+            
+                </div>
+            
+                <button id="guestBtn"
+                        class="btn btn-primary auth-submit"
+                        type="button">
+            
+                    Tiếp tục với tư cách khách
+            
+                </button>
+            
+                <small style="text-align: center;">
+                    Bạn có thể đăng ký tài khoản bất cứ lúc nào.
+                </small>
+            
+            </div>
 
             <div id="authMessage"
                  class="auth-message hidden"
@@ -553,39 +624,47 @@
         ====================================== */
 
         function showTab(tab) {
-
+        
             const isLogin = tab === "login";
-
+            const isRegister = tab === "register";
+            const isGuest = tab === "guest";
+        
             $("loginForm").classList.toggle(
-                "hidden",
-                !isLogin
+                "hidden", !isLogin
             );
-
+        
             $("registerForm").classList.toggle(
-                "hidden",
-                isLogin
+                "hidden", !isRegister
             );
-
+        
+            $("guestForm").classList.toggle(
+                "hidden", !isGuest
+            );
+        
             $("loginTab").classList.toggle(
-                "active",
-                isLogin
+                "active", isLogin
             );
-
+        
             $("registerTab").classList.toggle(
-                "active",
-                !isLogin
+                "active", isRegister
             );
-
-            $("authMessage").classList.add(
-                "hidden"
+        
+            $("guestTab").classList.toggle(
+                "active", isGuest
             );
-
+        
+            $("authMessage").classList.add("hidden");
+        
             resetPasswordVisibility();
-
-            document.title = isLogin
-                ? "Đăng nhập | BreastCare AI"
-                : "Đăng ký | BreastCare AI";
-
+        
+            document.title = (
+                isLogin
+                    ? "Đăng nhập"
+                    : isRegister
+                        ? "Đăng ký"
+                        : "Khách"
+            ) + " | BreastCare AI";
+        
         }
 
 
@@ -608,6 +687,14 @@
 
             }
 
+        };
+
+        $("guestTab").onclick = () => {
+        
+            if (!busy) {
+                showTab("guest");
+            }
+        
         };
 
 
@@ -642,6 +729,10 @@
             $("loginTab").disabled = value;
 
             $("registerTab").disabled = value;
+
+            $("guestTab").disabled = value;
+
+            $("guestBtn").disabled = value;
 
             document.querySelectorAll(
                 ".auth-form button[type='submit']"
@@ -924,6 +1015,46 @@
             }
 
         };
+
+    /* =====================================
+                 GUEST MODE
+    ====================================== */
+    
+    $("guestBtn").onclick = async () => {
+    
+        if (busy) return;
+    
+        hideMessage();
+    
+        const button = $("guestBtn");
+    
+        setBusy(true);
+    
+        button.textContent = "Đang truy cập...";
+    
+        try {
+    
+            await sendRequest("/auth/guest", {});
+    
+            window.location.replace("/");
+    
+        } catch (error) {
+    
+            showMessage(
+                error.message,
+                "error"
+            );
+    
+        } finally {
+    
+            setBusy(false);
+    
+            button.textContent =
+                "Tiếp tục với tư cách khách";
+    
+        }
+    
+    };
 
     </script>
 
