@@ -26,6 +26,8 @@ DB_PATH = DATA_DIR / "users.db"
 
 COOKIE_NAME = "breastcare_session"
 
+GUEST_COOKIE_NAME = "breastcare_guest"
+
 SESSION_DURATION = 86400
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -391,22 +393,81 @@ def login(payload: LoginRequest, request: Request):
         path="/"
     )
 
+        response.delete_cookie(
+        GUEST_COOKIE_NAME,
+        path="/"
+    )
+
+    return response
+
+# ========================================
+# GUEST MODE
+# ========================================
+
+@router.post("/guest")
+def guest_login(request: Request):
+
+    old_token = request.cookies.get(COOKIE_NAME)
+
+    if old_token:
+        with get_db() as conn:
+            conn.execute("""
+                DELETE FROM sessions
+                WHERE token_hash = ?
+            """, (hash_token(old_token),))
+
+    response = JSONResponse({
+        "message": "Đã truy cập với tư cách khách.",
+        "guest": True
+    })
+
+    response.delete_cookie(
+        COOKIE_NAME,
+        path="/"
+    )
+
+    response.set_cookie(
+        key=GUEST_COOKIE_NAME,
+        value="1",
+        httponly=True,
+        secure=os.getenv("COOKIE_SECURE", "0") == "1",
+        samesite="lax",
+        max_age=SESSION_DURATION,
+        path="/"
+    )
+
     return response
 
 
+def is_guest(request: Request):
+
+    return request.cookies.get(
+        GUEST_COOKIE_NAME
+    ) == "1"
+    
 @router.get("/me")
 def current_user(request: Request):
 
     user = get_current_user(request)
 
-    if not user:
+    if user:
+        return {
+            **user,
+            "guest": False
+        }
 
-        raise HTTPException(
-            status_code=401,
-            detail="Bạn chưa đăng nhập."
-        )
+    if is_guest(request):
+        return {
+            "id": None,
+            "full_name": "Khách",
+            "username": "guest",
+            "guest": True
+        }
 
-    return user
+    raise HTTPException(
+        status_code=401,
+        detail="Bạn chưa đăng nhập."
+    )
 
 
 @router.post("/logout")
@@ -427,8 +488,13 @@ def logout(request: Request):
         "message": "Đăng xuất thành công."
     })
 
-    response.delete_cookie(
+        response.delete_cookie(
         COOKIE_NAME,
+        path="/"
+    )
+
+    response.delete_cookie(
+        GUEST_COOKIE_NAME,
         path="/"
     )
 
