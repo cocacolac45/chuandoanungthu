@@ -1,11 +1,10 @@
-﻿
 "use strict";
 
 const $ = id => document.getElementById(id);
 
 let STORAGE_KEY = null;
-
 let currentUser = null;
+let isGuest = false;
 
 const kernelNames = {
     linear: "Linear",
@@ -28,6 +27,11 @@ let actualLabel = null;
 let history = [];
 let busy = false;
 
+
+/* =========================================
+   UTILITY FUNCTIONS
+========================================= */
+
 function escapeHTML(value) {
 
     return String(value ?? "").replace(
@@ -42,9 +46,12 @@ function escapeHTML(value) {
     );
 }
 
+
 function percent(value) {
+
     return (Number(value) * 100).toFixed(2) + "%";
 }
+
 
 function labelName(label) {
 
@@ -59,6 +66,7 @@ function labelName(label) {
     return "Chưa biết";
 }
 
+
 function createId() {
 
     if (window.crypto && crypto.randomUUID) {
@@ -69,17 +77,21 @@ function createId() {
         + Math.random().toString(36).slice(2);
 }
 
+
 async function requestJSON(url, options = {}) {
 
-    const response = await fetch(url, options);
+    const response = await fetch(url, {
+        credentials: "same-origin",
+        ...options
+    });
 
-    // Kiểm tra phiên đăng nhập
     if (response.status === 401) {
 
         window.location.replace("/login");
 
-        throw new Error("Phiên đăng nhập đã hết hạn.");
-
+        throw new Error(
+            "Phiên truy cập đã hết hạn."
+        );
     }
 
     if (!response.ok) {
@@ -97,12 +109,12 @@ async function requestJSON(url, options = {}) {
         } catch (_) {}
 
         throw new Error(message);
-
     }
 
     return response.json();
-
 }
+
+
 /* =========================================
    SAMPLE INPUTS
 ========================================= */
@@ -126,6 +138,7 @@ function renderFeatures() {
 
     $("featureGroups").innerHTML = groups.map(
         (group, index) => `
+
         <details class="feature-group"
                  ${index === 0 ? "open" : ""}>
 
@@ -163,6 +176,7 @@ function renderFeatures() {
             </div>
 
         </details>
+
     `).join("");
 
     featureNames.forEach((name, index) => {
@@ -180,19 +194,23 @@ function renderFeatures() {
     });
 }
 
+
 function updateSampleInfo() {
 
     const count = featureNames.filter(
         (_, i) => $("feature-" + i).value !== ""
     ).length;
 
-    $("sampleId").textContent = sampleId || "Mẫu mới";
+    $("sampleId").textContent =
+        sampleId || "Mẫu mới";
 
-    $("actualLabel").textContent = labelName(actualLabel);
+    $("actualLabel").textContent =
+        labelName(actualLabel);
 
     $("featureCount").textContent =
         count + " / " + featureNames.length;
 }
+
 
 function fillFeatures(features) {
 
@@ -204,6 +222,7 @@ function fillFeatures(features) {
 
     updateSampleInfo();
 }
+
 
 async function loadSample(label) {
 
@@ -220,13 +239,17 @@ async function loadSample(label) {
 
         fillFeatures(data.features);
 
-        showMessage("Đã nạp mẫu dữ liệu.", "success");
+        showMessage(
+            "Đã nạp mẫu dữ liệu.",
+            "success"
+        );
 
     } catch (error) {
 
         showMessage(error.message, "error");
     }
 }
+
 
 function clearSample() {
 
@@ -237,6 +260,7 @@ function clearSample() {
 
     updateSampleInfo();
 }
+
 
 function collectFeatures() {
 
@@ -269,6 +293,7 @@ function collectFeatures() {
     return features;
 }
 
+
 /* =========================================
    MODEL CONFIGURATION
 ========================================= */
@@ -279,6 +304,7 @@ function selectedKernel() {
         'input[name="kernel"]:checked'
     ).value;
 }
+
 
 function updateKernel() {
 
@@ -297,6 +323,7 @@ function updateKernel() {
     $("kernelDescription").textContent =
         kernelDescriptions[kernel];
 }
+
 
 function resetModel() {
 
@@ -317,11 +344,13 @@ function resetModel() {
     updateKernel();
 }
 
+
 function getParameters() {
 
     const gamma = $("modelGamma").value;
 
     return {
+
         kernel: selectedKernel(),
 
         C: Number($("modelC").value),
@@ -334,19 +363,27 @@ function getParameters() {
     };
 }
 
+
+/* =========================================
+   NOTIFICATION
+========================================= */
+
 function showMessage(message, type) {
 
     $("predictionMessage").className =
         "message " + type;
 
-    $("predictionMessage").textContent = message;
+    $("predictionMessage").textContent =
+        message;
 }
+
 
 function hideMessage() {
 
     $("predictionMessage").className =
         "message hidden";
 }
+
 
 function setBusy(value) {
 
@@ -362,9 +399,11 @@ function setBusy(value) {
         "#analysis input, #analysis button, " +
         "#model input, #model select, #resetModel"
     ).forEach(element => {
+
         element.disabled = value;
     });
 }
+
 
 /* =========================================
    PREDICTION
@@ -372,7 +411,7 @@ function setBusy(value) {
 
 async function predict() {
 
-    if (busy) return;
+    if (busy || !currentUser || !metadata) return;
 
     hideMessage();
 
@@ -432,9 +471,20 @@ async function predict() {
                 result.probability_malignant
         };
 
-        history.unshift(record);
 
-        const saved = saveHistory();
+        // Chỉ lưu lịch sử khi có tài khoản
+
+        let saved = false;
+
+        if (!isGuest && STORAGE_KEY) {
+
+            history.unshift(record);
+
+            saved = saveHistory();
+        }
+
+
+        // Khách vẫn được xem kết quả dự đoán
 
         renderResult(record, saved);
 
@@ -461,6 +511,11 @@ async function predict() {
         setBusy(false);
     }
 }
+
+
+/* =========================================
+   PREDICTION RESULT
+========================================= */
 
 function renderResult(record, saved = true) {
 
@@ -520,16 +575,32 @@ function renderResult(record, saved = true) {
          | Gamma = ${p.gamma ?? "—"}
          | Degree = ${p.degree ?? "—"}`;
 
-    $("savedStatus").textContent = saved
-        ? "Kết quả đã được lưu vào lịch sử."
-        : "Kết quả chưa được lưu lâu dài trên trình duyệt.";
+
+    // Thông báo lưu lịch sử
+
+    $("savedStatus").textContent = isGuest
+
+        ? "Bạn đang ở chế độ khách. Kết quả không được lưu vào lịch sử."
+
+        : saved
+
+            ? "Kết quả đã được lưu vào lịch sử."
+
+            : "Kết quả chưa được lưu lâu dài trên trình duyệt.";
 }
+
 
 /* =========================================
    HISTORY STORAGE
 ========================================= */
 
 function loadHistory() {
+
+    // Không đọc lịch sử khi là khách
+
+    if (isGuest || !STORAGE_KEY) {
+        return [];
+    }
 
     try {
 
@@ -545,7 +616,14 @@ function loadHistory() {
     }
 }
 
+
 function saveHistory() {
+
+    // Không lưu lịch sử khi là khách
+
+    if (isGuest || !STORAGE_KEY) {
+        return false;
+    }
 
     try {
 
@@ -562,6 +640,7 @@ function saveHistory() {
     }
 }
 
+
 function refreshHistoryFilter() {
 
     const selected = $("historyFilter").value;
@@ -573,9 +652,11 @@ function refreshHistoryFilter() {
     $("historyFilter").innerHTML =
         '<option value="all">Tất cả mẫu</option>'
         + samples.map(sample => `
+
             <option value="${escapeHTML(sample)}">
                 ${escapeHTML(sample)}
             </option>
+
         `).join("");
 
     if (samples.includes(selected)) {
@@ -584,7 +665,12 @@ function refreshHistoryFilter() {
     }
 }
 
+
 function filteredHistory() {
+
+    if (isGuest || !STORAGE_KEY) {
+        return [];
+    }
 
     const selected = $("historyFilter").value;
 
@@ -595,20 +681,59 @@ function filteredHistory() {
         );
 }
 
+
+/* =========================================
+   HISTORY TABLE
+========================================= */
+
 function renderHistory() {
 
     refreshHistoryFilter();
+
+
+    // Giao diện lịch sử dành cho khách
+
+    if (isGuest) {
+
+        $("historyBody").innerHTML = `
+
+            <tr>
+
+                <td colspan="10"
+                    class="empty-state">
+
+                    Bạn đang ở chế độ khách.
+                    Vui lòng đăng nhập để lưu và
+                    xem lịch sử dự đoán.
+
+                </td>
+
+            </tr>
+        `;
+
+        $("comparisonPanel").classList.add("hidden");
+
+        return;
+    }
+
+
+    // Giao diện lịch sử dành cho tài khoản
 
     const records = filteredHistory();
 
     if (records.length === 0) {
 
         $("historyBody").innerHTML = `
+
             <tr>
+
                 <td colspan="10"
                     class="empty-state">
+
                     Chưa có lịch sử dự đoán.
+
                 </td>
+
             </tr>
         `;
 
@@ -623,6 +748,7 @@ function renderHistory() {
                 : "text-malignant";
 
             return `
+
                 <tr>
 
                     <td>
@@ -632,17 +758,25 @@ function renderHistory() {
                         )}
                     </td>
 
-                    <td>${escapeHTML(r.sample_id)}</td>
+                    <td>
+                        ${escapeHTML(r.sample_id)}
+                    </td>
 
                     <td>
                         ${escapeHTML(kernelNames[p.kernel])}
                     </td>
 
-                    <td>${escapeHTML(p.C)}</td>
+                    <td>
+                        ${escapeHTML(p.C)}
+                    </td>
 
-                    <td>${escapeHTML(p.gamma ?? "—")}</td>
+                    <td>
+                        ${escapeHTML(p.gamma ?? "—")}
+                    </td>
 
-                    <td>${escapeHTML(p.degree ?? "—")}</td>
+                    <td>
+                        ${escapeHTML(p.degree ?? "—")}
+                    </td>
 
                     <td class="text-benign">
                         ${percent(r.probability_benign)}
@@ -662,19 +796,24 @@ function renderHistory() {
                             class="table-button"
                             data-action="load"
                             data-id="${escapeHTML(r.id)}">
+
                             Nạp lại
+
                         </button>
 
                         <button
                             class="table-button delete"
                             data-action="delete"
                             data-id="${escapeHTML(r.id)}">
+
                             Xóa
+
                         </button>
 
                     </td>
 
                 </tr>
+
             `;
 
         }).join("");
@@ -683,11 +822,23 @@ function renderHistory() {
     renderComparison();
 }
 
+
+/* =========================================
+   MODEL COMPARISON
+========================================= */
+
 function renderComparison() {
 
-    const selected = $("historyFilter").value;
-
     const panel = $("comparisonPanel");
+
+    if (isGuest) {
+
+        panel.classList.add("hidden");
+
+        return;
+    }
+
+    const selected = $("historyFilter").value;
 
     if (selected === "all") {
 
@@ -716,21 +867,31 @@ function renderComparison() {
         const malignant = r.probability_malignant * 100;
 
         return `
+
             <div class="comparison-row">
 
                 <div class="comparison-label">
 
                     <strong>
+
                         ${escapeHTML(kernelNames[p.kernel])}
+
                         · C=${escapeHTML(p.C)}
+
                         · Gamma=${escapeHTML(p.gamma ?? "—")}
+
                         · Degree=${escapeHTML(p.degree ?? "—")}
+
                     </strong>
 
                     <span>
+
                         ${percent(r.probability_benign)}
+
                         /
+
                         ${percent(r.probability_malignant)}
+
                     </span>
 
                 </div>
@@ -748,14 +909,20 @@ function renderComparison() {
                 </div>
 
             </div>
+
         `;
 
     }).join("");
 }
 
+
+/* =========================================
+   RESTORE HISTORY RECORD
+========================================= */
+
 function restoreRecord(id) {
 
-    if (busy) return;
+    if (busy || isGuest || !STORAGE_KEY) return;
 
     const record = history.find(r => r.id === id);
 
@@ -790,7 +957,14 @@ function restoreRecord(id) {
     });
 }
 
+
+/* =========================================
+   DELETE HISTORY RECORD
+========================================= */
+
 function deleteRecord(id) {
+
+    if (isGuest || !STORAGE_KEY) return;
 
     if (!confirm("Xóa kết quả này?")) return;
 
@@ -801,9 +975,24 @@ function deleteRecord(id) {
     renderHistory();
 }
 
+
+/* =========================================
+   CLEAR HISTORY
+========================================= */
+
 function clearHistory() {
 
+    if (isGuest || !STORAGE_KEY) {
+
+        alert(
+            "Vui lòng đăng nhập để quản lý lịch sử."
+        );
+
+        return;
+    }
+
     if (!confirm("Xóa toàn bộ lịch sử dự đoán?")) {
+
         return;
     }
 
@@ -814,11 +1003,21 @@ function clearHistory() {
     renderHistory();
 }
 
+
 /* =========================================
    EXPORT CSV
 ========================================= */
 
 function exportCSV() {
+
+    if (isGuest || !STORAGE_KEY) {
+
+        alert(
+            "Vui lòng đăng nhập để xuất lịch sử."
+        );
+
+        return;
+    }
 
     const records = filteredHistory();
 
@@ -830,6 +1029,7 @@ function exportCSV() {
     }
 
     const header = [
+
         "Timestamp",
         "Sample",
         "Actual Label",
@@ -845,29 +1045,48 @@ function exportCSV() {
     const rows = records.map(r => [
 
         r.timestamp,
+
         r.sample_id,
+
         r.actual_label ?? "",
+
         r.parameters.kernel,
+
         r.parameters.C,
+
         r.parameters.gamma ?? "",
+
         r.parameters.degree ?? "",
+
         r.predicted_label,
+
         (r.probability_benign * 100).toFixed(2),
+
         (r.probability_malignant * 100).toFixed(2)
 
     ]);
 
     const csv = [header, ...rows].map(
+
         row => row.map(
+
             value => '"' +
+
                 String(value).replace(/"/g, '""') +
+
                 '"'
+
         ).join(",")
+
     ).join("\r\n");
 
     const blob = new Blob(
+
         ["\uFEFF", csv],
-        {type: "text/csv;charset=utf-8;"}
+
+        {
+            type: "text/csv;charset=utf-8;"
+        }
     );
 
     const url = URL.createObjectURL(blob);
@@ -881,17 +1100,22 @@ function exportCSV() {
     link.click();
 
     setTimeout(
+
         () => URL.revokeObjectURL(url),
+
         1000
     );
 }
 
+
 /* =========================================
-   INITIALIZATION
+   INITIALIZE USER
 ========================================= */
+
 async function initializeUser() {
 
     const response = await fetch("/auth/me", {
+
         credentials: "same-origin"
     });
 
@@ -899,36 +1123,116 @@ async function initializeUser() {
 
         window.location.replace("/login");
 
-        throw new Error("Phiên đăng nhập đã hết hạn.");
-
+        throw new Error(
+            "Phiên truy cập đã hết hạn."
+        );
     }
 
     if (!response.ok) {
 
-        throw new Error("Không thể tải thông tin tài khoản.");
-
+        throw new Error(
+            "Không thể tải thông tin tài khoản."
+        );
     }
 
     currentUser = await response.json();
 
+    isGuest = currentUser.guest === true;
+
+
+    /* =====================================
+       GUEST MODE
+    ====================================== */
+
+    if (isGuest) {
+
+        $("userFullName").textContent =
+            "Khách";
+
+        $("userAvatar").textContent =
+            "K";
+
+        $("logoutBtn").textContent =
+            "Đăng nhập";
+
+        $("logoutBtn").title =
+            "Đăng nhập hoặc đăng ký tài khoản";
+
+        STORAGE_KEY = null;
+
+        history = [];
+
+
+        // Vô hiệu hóa chức năng lịch sử
+
+        $("clearHistory").disabled = true;
+
+        $("exportHistory").disabled = true;
+
+        $("historyFilter").disabled = true;
+
+        $("comparisonPanel").classList.add(
+            "hidden"
+        );
+
+        return;
+    }
+
+
+    /* =====================================
+       REGISTERED USER
+    ====================================== */
+
+    if (currentUser.id == null) {
+
+        currentUser = null;
+
+        throw new Error(
+            "Thông tin tài khoản không hợp lệ."
+        );
+    }
+
+    const username = String(
+        currentUser.username || "Người dùng"
+    );
+
     $("userFullName").textContent =
-    currentUser.username;
+        username;
 
     $("userAvatar").textContent =
-        currentUser.username
+        username
             .trim()
             .charAt(0)
             .toUpperCase();
+
+    $("logoutBtn").textContent =
+        "Đăng xuất";
+
+    $("logoutBtn").title =
+        "Đăng xuất khỏi hệ thống";
 
     STORAGE_KEY =
         "breastcare_history_user_" + currentUser.id;
 
     history = loadHistory();
 
+    $("clearHistory").disabled = false;
+
+    $("exportHistory").disabled = false;
+
+    $("historyFilter").disabled = false;
 }
 
 
+/* =========================================
+   LOGOUT / RETURN TO LOGIN
+========================================= */
+
 async function logout() {
+
+    const button = $("logoutBtn");
+
+    button.disabled = true;
 
     try {
 
@@ -937,14 +1241,26 @@ async function logout() {
             method: "POST",
 
             credentials: "same-origin"
-
         });
 
         if (!response.ok) {
 
-            throw new Error("Không thể đăng xuất.");
-
+            throw new Error(
+                "Không thể kết thúc phiên truy cập."
+            );
         }
+
+
+        // Chỉ xóa dữ liệu trong bộ nhớ hiện tại.
+        // Không xóa lịch sử đã lưu của tài khoản.
+
+        currentUser = null;
+
+        STORAGE_KEY = null;
+
+        history = [];
+
+        isGuest = false;
 
         window.location.replace("/login");
 
@@ -952,12 +1268,19 @@ async function logout() {
 
         alert(error.message);
 
+        button.disabled = false;
     }
-
 }
 
 
-$("logoutBtn").addEventListener("click", logout);
+/* =========================================
+   PAGE SESSION
+========================================= */
+
+$("logoutBtn").addEventListener(
+    "click",
+    logout
+);
 
 
 window.addEventListener("pageshow", event => {
@@ -965,11 +1288,13 @@ window.addEventListener("pageshow", event => {
     if (event.persisted) {
 
         window.location.reload();
-
     }
-
 });
 
+
+/* =========================================
+   INITIALIZATION
+========================================= */
 
 async function initialize() {
 
@@ -979,7 +1304,9 @@ async function initialize() {
 
         await initializeUser();
 
-        metadata = await requestJSON("/metadata");
+        metadata = await requestJSON(
+            "/metadata"
+        );
 
         featureNames = metadata.feature_names;
 
@@ -1000,91 +1327,162 @@ async function initialize() {
 
     } catch (error) {
 
+        $("predictBtn").disabled = true;
+
         $("serverStatus").textContent =
             "Không thể kết nối";
 
         showMessage(
+
             "Lỗi khởi tạo: " + error.message,
+
             "error"
         );
     }
 }
 
+
+/* =========================================
+   SAMPLE EVENTS
+========================================= */
+
 $("sampleBenign").addEventListener(
+
     "click",
+
     () => loadSample("benign")
 );
 
+
 $("sampleMalignant").addEventListener(
+
     "click",
+
     () => loadSample("malignant")
 );
 
+
 $("sampleRandom").addEventListener(
+
     "click",
+
     () => loadSample("random")
 );
 
+
 $("clearSample").addEventListener(
+
     "click",
+
     clearSample
 );
 
+
+/* =========================================
+   MODEL EVENTS
+========================================= */
+
 $("resetModel").addEventListener(
+
     "click",
+
     resetModel
 );
 
+
 $("predictBtn").addEventListener(
+
     "click",
+
     predict
 );
 
+
+document.querySelectorAll(
+
+    'input[name="kernel"]'
+
+).forEach(input => {
+
+    input.addEventListener(
+
+        "change",
+
+        updateKernel
+    );
+});
+
+
+/* =========================================
+   HISTORY EVENTS
+========================================= */
+
 $("historyFilter").addEventListener(
+
     "change",
+
     renderHistory
 );
 
+
 $("clearHistory").addEventListener(
+
     "click",
+
     clearHistory
 );
 
+
 $("exportHistory").addEventListener(
+
     "click",
+
     exportCSV
 );
 
-document.querySelectorAll(
-    'input[name="kernel"]'
-).forEach(input => {
 
-    input.addEventListener("change", updateKernel);
-});
+$("historyBody").addEventListener(
+    "click",
+    event => {
 
-$("historyBody").addEventListener("click", event => {
+        if (isGuest || !STORAGE_KEY) return;
 
-    const button = event.target.closest(
-        "button[data-action]"
-    );
+        const button = event.target.closest(
+            "button[data-action]"
+        );
 
-    if (!button) return;
+        if (!button) return;
 
-    const id = button.dataset.id;
+        const id = button.dataset.id;
 
-    if (button.dataset.action === "load") {
+        if (button.dataset.action === "load") {
 
-        restoreRecord(id);
+            restoreRecord(id);
 
-    } else if (button.dataset.action === "delete") {
+        } else if (
+            button.dataset.action === "delete"
+        ) {
 
-        deleteRecord(id);
+            deleteRecord(id);
+        }
     }
-});
+);
+
+
+/* =========================================
+   FORM EVENTS
+========================================= */
 
 $("featureForm").addEventListener(
+
     "submit",
+
     event => event.preventDefault()
 );
+
+
+/* =========================================
+   START APPLICATION
+========================================= */
 
 initialize();
