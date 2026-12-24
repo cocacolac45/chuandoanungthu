@@ -1,1047 +1,1088 @@
-<!DOCTYPE html>
-<html lang="vi">
+from pathlib import Path
+from typing import Literal
+from time import perf_counter
+from threading import Lock
+from functools import lru_cache
 
-<head>
+import json
+import joblib
+import numpy as np
 
-    <meta charset="UTF-8">
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import (
+    FileResponse,
+    RedirectResponse,
+    JSONResponse
+)
 
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+from pydantic import BaseModel, Field
 
-    <title>Đăng nhập | BreastCare AI</title>
+from sklearn.datasets import load_breast_cancer
 
-    <link rel="stylesheet"
-          href="/static/css/style.css?v=auth3">
-<style>
+from sklearn.model_selection import (
+    train_test_split,
+    StratifiedKFold,
+    cross_val_score
+)
 
-    .auth-tabs {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 6px;
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.svm import SVC
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    confusion_matrix,
+    roc_auc_score,
+    roc_curve
+)
+
+from app.auth import (
+    router as auth_router,
+    init_db,
+    get_current_user,
+    is_guest
+)
+
+
+# ========================================
+# DUONG DAN
+# ========================================
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+
+MODEL_PATH = (
+    BASE_DIR / "artifacts" / "breast_cancer_svm.joblib"
+)
+
+META_PATH = (
+    BASE_DIR / "artifacts" / "metadata.json"
+)
+
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+
+# ========================================
+# LOAD MODEL VA METADATA
+# ========================================
+
+model = joblib.load(MODEL_PATH)
+
+with open(META_PATH, "r", encoding="utf-8") as f:
+    metadata = json.load(f)
+
+RS = metadata.get("random_state", 110)
+
+evaluation_lock = Lock()
+
+
+# ========================================
+# LOAD DATASET
+# ========================================
+
+dataset = load_breast_cancer()
+
+X = dataset.data
+y = dataset.target
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    stratify=y,
+    random_state=RS
+)
+
+
+# ========================================
+# FASTAPI
+# ========================================
+
+app = FastAPI(
+    title="Breast Cancer SVM API",
+    version=metadata["model_version"],
+    description="Educational demonstration only"
+)
+
+app.mount(
+    "/static",
+    StaticFiles(directory=FRONTEND_DIR),
+    name="static"
+)
+
+
+# ========================================
+# DATABASE VA AUTHENTICATION
+# ========================================
+
+init_db()
+
+app.include_router(auth_router)
+
+
+# ========================================
+# REQUEST VA RESPONSE
+# ========================================
+
+class PredictionRequest(BaseModel):
+
+    features: dict[str, float] = Field(
+        ...,
+        description="Exactly 30 named numeric features"
+    )
+
+
+class PredictionResponse(BaseModel):
+
+    predicted_class: int
+    predicted_label: str
+
+    probability_malignant: float
+    probability_benign: float
+
+    model_version: str
+    warning: str
+
+
+class EvaluationRequest(BaseModel):
+
+    kernel: Literal[
+        "linear",
+        "poly",
+        "rbf",
+        "sigmoid"
+    ] = "rbf"
+
+    C: float = Field(
+        default=10,
+        ge=0.01,
+        le=100
+    )
+
+    gamma: Literal[
+        "scale",
+        "auto"
+    ] | float = 0.001
+
+    degree: int = Field(
+        default=3,
+        ge=2,
+        le=5
+    )
+
+
+# ========================================
+# BUILD FEATURE VECTOR
+# ========================================
+
+def build_vector(
+    payload: PredictionRequest
+) -> np.ndarray:
+
+    expected = metadata["feature_names"]
+
+    received = set(payload.features)
+
+    missing = sorted(set(expected) - received)
+
+    extra = sorted(received - set(expected))
+
+    if missing or extra:
+
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "missing": missing,
+                "extra": extra
+            }
+        )
+
+    values = np.array(
+        [[payload.features[name] for name in expected]],
+        dtype=float
+    )
+
+    if not np.isfinite(values).all():
+
+        raise HTTPException(
+            status_code=422,
+            detail="Features must be finite numbers"
+        )
+
+    return values
+
+
+# ========================================
+# HEALTH
+# ========================================
+
+@app.get("/health")
+def health():
+
+    return {
+        "status": "ok",
+        "model_loaded": model is not None,
+        "model_version": metadata["model_version"]
     }
 
-    .auth-tab {
-        width: 100%;
-        white-space: nowrap;
-        text-align: center;
+
+# ========================================
+# METADATA
+# ========================================
+
+@app.get("/metadata")
+def get_metadata():
+
+    return metadata
+
+
+# ========================================
+# MODEL EVALUATION
+# ========================================
+
+@app.post("/evaluate")
+def evaluate_model(payload: EvaluationRequest):
+
+    kernel = payload.kernel
+
+    C = payload.C
+
+    gamma = payload.gamma
+
+    degree = payload.degree
+
+    if isinstance(gamma, float):
+
+        if not np.isfinite(gamma) or not (
+            0.0001 <= gamma <= 1
+        ):
+
+            raise HTTPException(
+                status_code=422,
+                detail="Gamma must be between 0.0001 and 1"
+            )
+
+    if not evaluation_lock.acquire(blocking=False):
+
+        raise HTTPException(
+            status_code=429,
+            detail="Another evaluation is running"
+        )
+
+    try:
+
+        start_time = perf_counter()
+
+        # --------------------------------
+        # TAO PIPELINE
+        # --------------------------------
+
+        pipeline = Pipeline([
+
+            (
+                "scaler",
+                StandardScaler()
+            ),
+
+            (
+                "svc",
+                SVC(
+                    kernel=kernel,
+                    C=C,
+                    gamma=gamma,
+                    degree=degree,
+                    probability=True,
+                    class_weight="balanced",
+                    random_state=RS,
+                    cache_size=100
+                )
+            )
+
+        ])
+
+        # --------------------------------
+        # CROSS VALIDATION
+        # --------------------------------
+
+        cv = StratifiedKFold(
+            n_splits=5,
+            shuffle=True,
+            random_state=RS
+        )
+
+        cv_scores = cross_val_score(
+            pipeline,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring="recall_macro",
+            n_jobs=1,
+            error_score="raise"
+        )
+
+        # --------------------------------
+        # TRAIN MODEL
+        # --------------------------------
+
+        pipeline.fit(
+            X_train,
+            y_train
+        )
+
+        training_time = (
+            perf_counter() - start_time
+        )
+
+        # --------------------------------
+        # PREDICTION
+        # --------------------------------
+
+        pred = pipeline.predict(X_test)
+
+        proba = pipeline.predict_proba(X_test)
+
+        classes = list(
+            pipeline.named_steps["svc"].classes_
+        )
+
+        malignant_index = classes.index(0)
+
+        proba_malignant = proba[
+            :,
+            malignant_index
+        ]
+
+        # --------------------------------
+        # CONFUSION MATRIX
+        # --------------------------------
+
+        cm = confusion_matrix(
+            y_test,
+            pred,
+            labels=[0, 1]
+        )
+
+        tp = int(cm[0, 0])
+
+        fn = int(cm[0, 1])
+
+        fp = int(cm[1, 0])
+
+        tn = int(cm[1, 1])
+
+        # --------------------------------
+        # METRICS
+        # --------------------------------
+
+        accuracy = accuracy_score(
+            y_test,
+            pred
+        )
+
+        precision = precision_score(
+            y_test,
+            pred,
+            pos_label=0,
+            zero_division=0
+        )
+
+        sensitivity = recall_score(
+            y_test,
+            pred,
+            pos_label=0,
+            zero_division=0
+        )
+
+        specificity = recall_score(
+            y_test,
+            pred,
+            pos_label=1,
+            zero_division=0
+        )
+
+        f1 = f1_score(
+            y_test,
+            pred,
+            pos_label=0,
+            zero_division=0
+        )
+
+        y_binary = (
+            y_test == 0
+        ).astype(int)
+
+        roc_auc = roc_auc_score(
+            y_binary,
+            proba_malignant
+        )
+
+        # --------------------------------
+        # ROC CURVE
+        # --------------------------------
+
+        fpr, tpr, _ = roc_curve(
+            y_binary,
+            proba_malignant
+        )
+
+        # --------------------------------
+        # RETURN RESULT
+        # --------------------------------
+
+        return {
+
+            "model_name": f"SVM - {kernel.upper()}",
+
+            "parameters": {
+
+                "kernel": kernel,
+
+                "C": C,
+
+                "gamma": (
+                    None
+                    if kernel == "linear"
+                    else gamma
+                ),
+
+                "degree": (
+                    degree
+                    if kernel == "poly"
+                    else None
+                )
+
+            },
+
+            "dataset": {
+
+                "total_samples": int(len(X)),
+
+                "train_samples": int(len(X_train)),
+
+                "test_samples": int(len(X_test)),
+
+                "features": int(X.shape[1]),
+
+                "random_state": RS
+
+            },
+
+            "metrics": {
+
+                "accuracy": float(accuracy),
+
+                "cv_score": float(cv_scores.mean()),
+
+                "cv_std": float(cv_scores.std()),
+
+                "precision": float(precision),
+
+                "sensitivity": float(sensitivity),
+
+                "specificity": float(specificity),
+
+                "f1_score": float(f1),
+
+                "roc_auc": float(roc_auc),
+
+                "training_time": float(training_time)
+
+            },
+
+            "confusion_matrix": {
+
+                "matrix": cm.tolist(),
+
+                "tp": tp,
+
+                "fn": fn,
+
+                "fp": fp,
+
+                "tn": tn
+
+            },
+
+            "roc_curve": {
+
+                "fpr": fpr.tolist(),
+
+                "tpr": tpr.tolist()
+
+            },
+
+            "cv_scores": cv_scores.tolist(),
+
+            "warning": metadata["warning"]
+
+        }
+
+    finally:
+
+        evaluation_lock.release()
+
+
+# ========================================
+# PREDICT
+# ========================================
+
+@app.post(
+    "/predict",
+    response_model=PredictionResponse
+)
+def predict(payload: PredictionRequest):
+
+    x = build_vector(payload)
+
+    predicted_class = int(
+        model.predict(x)[0]
+    )
+
+    probabilities = model.predict_proba(x)[0]
+
+    classes = list(
+        model.named_steps["svc"].classes_
+    )
+
+    probability_map = {
+
+        int(c): float(p)
+
+        for c, p in zip(
+            classes,
+            probabilities
+        )
+
     }
 
-</style>
-    
-</head>
+    return PredictionResponse(
 
-<body class="auth-body">
+        predicted_class=predicted_class,
 
-    <main class="auth-wrapper">
+        predicted_label=metadata[
+            "class_mapping"
+        ][str(predicted_class)],
 
-        <div class="auth-brand">
+        probability_malignant=probability_map[0],
 
-            <div class="auth-logo">+</div>
+        probability_benign=probability_map[1],
 
-            <h1>BreastCare AI</h1>
+        model_version=metadata[
+            "model_version"
+        ],
 
-            <p>
-                Hệ thống hỗ trợ chẩn đoán ung thư vú
-            </p>
+        warning=metadata[
+            "warning"
+        ]
 
-        </div>
+    )
 
-        <div class="auth-card">
 
-            <div class="auth-tabs">
+# ========================================
+# HOME PAGE
+# ========================================
 
-                <button id="loginTab"
-                        class="auth-tab active"
-                        type="button">
-                    Đăng nhập
-                </button>
+@app.get("/")
+def root():
 
-                <button id="registerTab"
-                        class="auth-tab"
-                        type="button">
-                    Đăng ký
-                </button>
-                <button id="guestTab"
-                        class="auth-tab"
-                        type="button">
-                    Khách
-                </button>
+    return FileResponse(
+        FRONTEND_DIR / "index.html"
+    )
 
-            </div>
 
-            <!-- =====================================
-                         LOGIN
-            ====================================== -->
+# ========================================
+# INTERACTIVE SVM PREDICTION
+# ========================================
 
-            <form id="loginForm"
-                  class="auth-form">
+interactive_data = load_breast_cancer()
 
-                <h2>Chào mừng trở lại</h2>
+interactive_X = interactive_data.data
 
-                <p>Đăng nhập để sử dụng hệ thống.</p>
+interactive_y = interactive_data.target
 
-                <label for="loginUsername">
-                    Tên đăng nhập
-                </label>
+INTERACTIVE_RS = int(
+    metadata.get("random_state", 110)
+)
 
-                <input id="loginUsername"
-                       type="text"
-                       autocomplete="username"
-                       placeholder="Nhập tên đăng nhập"
-                       maxlength="50"
-                       required>
+interactive_train, interactive_test = train_test_split(
+    np.arange(len(interactive_y)),
+    test_size=0.2,
+    random_state=INTERACTIVE_RS,
+    stratify=interactive_y
+)
 
-                <label for="loginPassword">
-                    Mật khẩu
-                </label>
 
-                <div class="password-wrapper">
+# ========================================
+# INTERACTIVE REQUEST
+# ========================================
 
-                    <input id="loginPassword"
-                           type="password"
-                           autocomplete="current-password"
-                           placeholder="Nhập mật khẩu"
-                           maxlength="128"
-                           required>
+class InteractivePredictionRequest(BaseModel):
 
-                    <button type="button"
-                            class="toggle-password"
-                            data-target="loginPassword">
-                        Hiện
-                    </button>
+    features: dict[str, float]
 
-                </div>
+    kernel: Literal[
+        "linear",
+        "poly",
+        "rbf",
+        "sigmoid"
+    ] = "rbf"
 
-                <button class="btn btn-primary auth-submit"
-                        type="submit">
-                    Đăng nhập
-                </button>
+    C: float = Field(
+        default=10,
+        ge=0.01,
+        le=100
+    )
 
-            </form>
+    gamma: Literal[
+        "scale",
+        "auto"
+    ] | float = 0.001
 
-            <!-- =====================================
-                         REGISTER
-            ====================================== -->
+    degree: int = Field(
+        default=3,
+        ge=2,
+        le=5
+    )
 
-            <form id="registerForm"
-                  class="auth-form hidden">
 
-                <h2>Tạo tài khoản</h2>
+# ========================================
+# INTERACTIVE MODEL CACHE
+# ========================================
 
-                <p>Đăng ký để bắt đầu sử dụng.</p>
+@lru_cache(maxsize=16)
+def get_interactive_model(kernel, C, gamma, degree):
 
-                <!-- GMAIL -->
+    pipeline = Pipeline([
 
-                <label for="fullName">
-                    Địa chỉ Gmail
-                </label>
+        (
+            "scaler",
+            StandardScaler()
+        ),
 
-                <input id="fullName"
-                       type="email"
-                       autocomplete="email"
-                       placeholder="example@gmail.com"
-                       maxlength="100"
-                       required>
+        (
+            "svc",
+            SVC(
+                kernel=kernel,
+                C=C,
+                gamma=gamma,
+                degree=degree,
+                probability=True,
+                class_weight="balanced",
+                random_state=INTERACTIVE_RS,
+                cache_size=100
+            )
+        )
 
-                <small id="emailHint">
-                    Sử dụng địa chỉ có đuôi @gmail.com.
-                </small>
+    ])
 
-                <!-- USERNAME -->
+    pipeline.fit(
+        interactive_X[interactive_train],
+        interactive_y[interactive_train]
+    )
 
-                <label for="registerUsername">
-                    Tên đăng nhập
-                </label>
+    return pipeline
 
-                <input id="registerUsername"
-                       type="text"
-                       autocomplete="username"
-                       placeholder="Ví dụ: an123"
-                       minlength="3"
-                       maxlength="50"
-                       required>
-
-                <small id="usernameHint">
-                    Từ 3–50 ký tự, chỉ gồm chữ cái
-                    không dấu và chữ số. Bắt buộc có
-                    ít nhất một chữ cái, không được
-                    chỉ nhập số.
-                </small>
-
-                <!-- PASSWORD -->
-
-                <label for="registerPassword">
-                    Mật khẩu
-                </label>
-
-                <div class="password-wrapper">
-
-                    <input id="registerPassword"
-                           type="password"
-                           autocomplete="new-password"
-                           placeholder="Nhập mật khẩu"
-                           minlength="12"
-                           maxlength="128"
-                           required>
-
-                    <button type="button"
-                            class="toggle-password"
-                            data-target="registerPassword">
-                        Hiện
-                    </button>
-
-                </div>
-
-                <div class="password-rules">
-
-                    <p>Yêu cầu mật khẩu:</p>
-
-                    <div id="ruleLength">
-                        ○ Tối thiểu 12 ký tự
-                    </div>
-
-                    <div id="ruleLetter">
-                        ○ Có ít nhất một chữ cái
-                    </div>
-
-                    <div id="ruleNumber">
-                        ○ Có ít nhất một chữ số
-                    </div>
-
-                    <div id="ruleSpecial">
-                        ○ Có ít nhất một ký tự đặc biệt
-                    </div>
-
-                </div>
-
-                <!-- CONFIRM PASSWORD -->
-
-                <label for="confirmPassword">
-                    Xác nhận mật khẩu
-                </label>
-
-                <div class="password-wrapper">
-
-                    <input id="confirmPassword"
-                           type="password"
-                           autocomplete="new-password"
-                           placeholder="Nhập lại mật khẩu"
-                           maxlength="128"
-                           required>
-
-                    <button type="button"
-                            class="toggle-password"
-                            data-target="confirmPassword">
-                        Hiện
-                    </button>
-
-                </div>
-
-                <small id="confirmHint">
-                    Nhập lại mật khẩu đã tạo.
-                </small>
-
-                <button class="btn btn-primary auth-submit"
-                        type="submit">
-                    Tạo tài khoản
-                </button>
-
-            </form>
-
-            <div id="guestForm"
-                 class="auth-form hidden">
-            
-                <h2>Trải nghiệm với tư cách khách</h2>
-            
-                <p>
-                    Sử dụng BreastCare AI mà không cần
-                    đăng ký tài khoản.
-                </p>
-            
-                <div style="
-                    padding: 18px;
-                    background: #f0f7ff;
-                    border: 1px solid #dbeafe;
-                    border-radius: 12px;
-                    line-height: 1.9;
-                    margin: 12px 0;
-                ">
-            
-                    <strong>Quyền truy cập của khách</strong>
-            
-                    <p>✓ Phân tích mẫu dữ liệu</p>
-            
-                    <p>✓ Sử dụng 4 Kernel SVM</p>
-            
-                    <p>✓ Xem kết quả dự đoán</p>
-            
-                    <p>✓ Trải nghiệm không cần tài khoản</p>
-            
-                    <p style="color: #64748b;">
-                        Không lưu lịch sử dự đoán cá nhân.
-                    </p>
-            
-                </div>
-            
-                <button id="guestBtn"
-                        class="btn btn-primary auth-submit"
-                        type="button">
-            
-                    Tiếp tục với tư cách khách
-            
-                </button>
-            
-                <small style="text-align: center;">
-                    Bạn có thể đăng ký tài khoản bất cứ lúc nào.
-                </small>
-            
-            </div>
-
-            <div id="authMessage"
-                 class="auth-message hidden"
-                 role="status"
-                 aria-live="polite">
-            </div>
-
-        </div>
-
-    </main>
-
-    <script>
-
-        "use strict";
-
-        const $ = id => document.getElementById(id);
-
-        let busy = false;
-
-
-        /* =====================================
-                   VALIDATION
-        ====================================== */
-
-        function validateEmail(email) {
-
-            return /^[a-zA-Z0-9._%+-]+@gmail\.com$/i
-                .test(email.trim());
+
+# ========================================
+# GET SAMPLE DATA
+# ========================================
+
+@app.get("/sample/{label}")
+def get_sample(
+    label: Literal["benign", "malignant", "random"]
+):
+
+    if label == "random":
+
+        candidates = interactive_test
+
+    else:
+
+        target = 1 if label == "benign" else 0
+
+        candidates = interactive_test[
+            interactive_y[interactive_test] == target
+        ]
+
+    index = int(np.random.choice(candidates))
+
+    features = {
+
+        name: float(value)
+
+        for name, value in zip(
+            interactive_data.feature_names,
+            interactive_X[index]
+        )
+    }
+
+    actual_label = (
+        "benign"
+        if interactive_y[index] == 1
+        else "malignant"
+    )
+
+    return {
+
+        "sample_id": f"WDBC-{index + 1:03d}",
+
+        "features": features,
+
+        "actual_label": actual_label,
+
+        "source": "Wisconsin Diagnostic Breast Cancer"
+    }
+
+
+# ========================================
+# INTERACTIVE PREDICT API
+# ========================================
+
+@app.post("/predict-interactive")
+def predict_interactive(
+    payload: InteractivePredictionRequest
+):
+
+    names = metadata["feature_names"]
+
+    missing = [
+
+        name for name in names
+
+        if name not in payload.features
+    ]
+
+    extra = [
+
+        name for name in payload.features
+
+        if name not in names
+    ]
+
+    if missing or extra:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid feature names"
+        )
+
+    vector = np.array([
+
+        payload.features[name]
+
+        for name in names
+
+    ], dtype=float).reshape(1, -1)
+
+    if not np.isfinite(vector).all():
+
+        raise HTTPException(
+            status_code=400,
+            detail="Features must be finite numbers"
+        )
+
+    gamma = payload.gamma
+
+    if isinstance(gamma, (float, int)):
+
+        if not np.isfinite(gamma):
+
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Gamma"
+            )
+
+        if not 0.0001 <= gamma <= 1:
+
+            raise HTTPException(
+                status_code=400,
+                detail="Gamma must be between 0.0001 and 1"
+            )
+
+    if payload.kernel == "linear":
+
+        gamma = "scale"
+
+    degree = (
+        payload.degree
+        if payload.kernel == "poly"
+        else 3
+    )
+
+    selected_model = get_interactive_model(
+        payload.kernel,
+        payload.C,
+        gamma,
+        degree
+    )
+
+    prediction = int(
+        selected_model.predict(vector)[0]
+    )
+
+    probabilities = selected_model.predict_proba(
+        vector
+    )[0]
+
+    classes = selected_model.named_steps[
+        "svc"
+    ].classes_
+
+    probability_map = {
+
+        int(cls): float(prob)
+
+        for cls, prob in zip(
+            classes,
+            probabilities
+        )
+    }
+
+    return {
+
+        "predicted_class": prediction,
+
+        "predicted_label": (
+            "malignant"
+            if prediction == 0
+            else "benign"
+        ),
+
+        "probability_malignant": probability_map[0],
+
+        "probability_benign": probability_map[1],
+
+        "parameters": {
+
+            "kernel": payload.kernel,
+
+            "C": payload.C,
+
+            "gamma": (
+                None
+                if payload.kernel == "linear"
+                else gamma
+            ),
+
+            "degree": (
+                degree
+                if payload.kernel == "poly"
+                else None
+            )
+        },
+
+        "warning": (
+            "Educational use only; "
+            "not a medical diagnosis."
+        )
+    }
+
+
+# ========================================
+# LOGIN PAGE
+# ========================================
+
+@app.get("/login")
+def login_page(request: Request):
+
+    user = get_current_user(request)
+
+    # Tai khoan da dang nhap
+    # se duoc chuyen den trang chu
+
+    if user:
+
+        return RedirectResponse(
+            url="/",
+            status_code=303
+        )
+
+    # Khach van co the mo trang dang nhap
+    # de dang nhap hoac dang ky tai khoan
+
+    response = FileResponse(
+        FRONTEND_DIR / "login.html"
+    )
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
+# ========================================
+# AUTHENTICATION MIDDLEWARE
+# ========================================
+
+@app.middleware("http")
+async def authentication_middleware(
+    request: Request,
+    call_next
+):
+
+    path = request.url.path
+
+    method = request.method.upper()
+
+
+    # ====================================
+    # PUBLIC ROUTES
+    # ====================================
+
+    public_routes = {
+
+        ("GET", "/login"),
+
+        ("POST", "/auth/login"),
+
+        ("POST", "/auth/register"),
+
+        ("POST", "/auth/logout"),
+
+        ("POST", "/auth/guest"),
+
+        ("GET", "/health"),
+
+        ("GET", "/favicon.ico")
+
+    }
+
+
+    # ====================================
+    # GUEST ROUTES
+    # ====================================
+
+    guest_routes = {
+
+        ("GET", "/"),
+
+        ("GET", "/metadata"),
+
+        ("GET", "/auth/me"),
+
+        ("POST", "/predict"),
+
+        ("POST", "/predict-interactive"),
+
+        ("POST", "/evaluate")
+
+    }
+
+
+    # ====================================
+    # ALLOW PUBLIC ACCESS
+    # ====================================
+
+    if (
+        (method, path) in public_routes
+        or path.startswith("/static/")
+    ):
+
+        return await call_next(request)
+
+
+    # ====================================
+    # CHECK REGISTERED USER
+    # ====================================
+
+    user = get_current_user(request)
+
+    if user:
+
+        request.state.user = user
+
+        request.state.is_guest = False
+
+        response = await call_next(request)
+
+        response.headers["Cache-Control"] = "no-store"
+
+        return response
+
+
+    # ====================================
+    # CHECK GUEST MODE
+    # ====================================
+
+    if is_guest(request):
+
+        allowed = (
+
+            (method, path) in guest_routes
+
+            or (
+
+                method == "GET"
+
+                and path in {
+
+                    "/sample/benign",
+
+                    "/sample/malignant",
+
+                    "/sample/random"
+
+                }
+
+            )
+
+        )
+
+        if not allowed:
+
+            return JSONResponse(
+
+                status_code=403,
+
+                content={
+
+                    "detail": (
+                        "Chức năng này yêu cầu "
+                        "đăng nhập tài khoản."
+                    )
+
+                }
+            )
+
+        request.state.user = None
+
+        request.state.is_guest = True
+
+        response = await call_next(request)
+
+        response.headers["Cache-Control"] = "no-store"
+
+        return response
+
+
+    # ====================================
+    # NO LOGIN AND NO GUEST SESSION
+    # ====================================
+
+    if path == "/":
+
+        return RedirectResponse(
+
+            url="/login",
+
+            status_code=303
+
+        )
+
+    return JSONResponse(
+
+        status_code=401,
+
+        content={
+
+            "detail": (
+                "Vui lòng đăng nhập hoặc "
+                "truy cập với tư cách khách "
+                "để sử dụng hệ thống."
+            )
 
         }
 
-
-        function validateUsername(username) {
-
-            return /^(?=.*[a-zA-Z])[a-zA-Z0-9]{3,50}$/
-                .test(username.trim());
-
-        }
-
-
-        function validatePassword(password) {
-
-            return (
-
-                password.length >= 12
-
-                && password.length <= 128
-
-                && /[a-zA-Z]/.test(password)
-
-                && /[0-9]/.test(password)
-
-                && /[^a-zA-Z0-9\s]/.test(password)
-
-            );
-
-        }
-
-
-        /* =====================================
-                   VALIDATION HINTS
-        ====================================== */
-
-        function updateHint(id, message, type = "") {
-
-            const element = $(id);
-
-            element.textContent = message;
-
-            element.classList.remove(
-                "valid",
-                "invalid"
-            );
-
-            if (type) {
-
-                element.classList.add(type);
-
-            }
-
-        }
-
-
-        function updatePasswordRule(id, valid, message) {
-
-            const element = $(id);
-
-            element.textContent =
-                (valid ? "✓ " : "○ ") + message;
-
-            element.classList.toggle(
-                "valid",
-                valid
-            );
-
-        }
-
-
-        function updateEmail() {
-
-            const email = $("fullName").value.trim();
-
-            if (!email) {
-
-                updateHint(
-                    "emailHint",
-                    "Sử dụng địa chỉ có đuôi @gmail.com."
-                );
-
-            } else if (validateEmail(email)) {
-
-                updateHint(
-                    "emailHint",
-                    "✓ Định dạng Gmail hợp lệ.",
-                    "valid"
-                );
-
-            } else {
-
-                updateHint(
-                    "emailHint",
-                    "✕ Vui lòng nhập đúng định dạng Gmail.",
-                    "invalid"
-                );
-
-            }
-
-        }
-
-
-        function updateUsername() {
-
-            const username =
-                $("registerUsername").value.trim();
-
-            if (!username) {
-
-                updateHint(
-                    "usernameHint",
-                    "Từ 3–50 ký tự, gồm chữ cái và số. "
-                    + "Bắt buộc có chữ cái, "
-                    + "không được chỉ nhập số."
-                );
-
-            } else if (validateUsername(username)) {
-
-                updateHint(
-                    "usernameHint",
-                    "✓ Tên đăng nhập đúng định dạng.",
-                    "valid"
-                );
-
-            } else {
-
-                updateHint(
-                    "usernameHint",
-                    "✕ Từ 3–50 ký tự, phải có chữ cái, "
-                    + "không chứa dấu cách hoặc ký tự đặc biệt.",
-                    "invalid"
-                );
-
-            }
-
-        }
-
-
-        function updatePasswordRules() {
-
-            const password =
-                $("registerPassword").value;
-
-            updatePasswordRule(
-                "ruleLength",
-                password.length >= 12,
-                "Tối thiểu 12 ký tự"
-            );
-
-            updatePasswordRule(
-                "ruleLetter",
-                /[a-zA-Z]/.test(password),
-                "Có ít nhất một chữ cái"
-            );
-
-            updatePasswordRule(
-                "ruleNumber",
-                /[0-9]/.test(password),
-                "Có ít nhất một chữ số"
-            );
-
-            updatePasswordRule(
-                "ruleSpecial",
-                /[^a-zA-Z0-9\s]/.test(password),
-                "Có ít nhất một ký tự đặc biệt"
-            );
-
-            updateConfirmPassword();
-
-        }
-
-
-        function updateConfirmPassword() {
-
-            const password =
-                $("registerPassword").value;
-
-            const confirm =
-                $("confirmPassword").value;
-
-            if (!confirm) {
-
-                updateHint(
-                    "confirmHint",
-                    "Nhập lại mật khẩu đã tạo."
-                );
-
-            } else if (password === confirm) {
-
-                updateHint(
-                    "confirmHint",
-                    "✓ Mật khẩu xác nhận trùng khớp.",
-                    "valid"
-                );
-
-            } else {
-
-                updateHint(
-                    "confirmHint",
-                    "✕ Mật khẩu xác nhận không khớp.",
-                    "invalid"
-                );
-
-            }
-
-        }
-
-
-        /* =====================================
-                   INPUT EVENTS
-        ====================================== */
-
-        $("fullName").addEventListener(
-            "input",
-            updateEmail
-        );
-
-        $("registerUsername").addEventListener(
-            "input",
-            updateUsername
-        );
-
-        $("registerPassword").addEventListener(
-            "input",
-            updatePasswordRules
-        );
-
-        $("confirmPassword").addEventListener(
-            "input",
-            updateConfirmPassword
-        );
-
-
-        /* =====================================
-                   SHOW / HIDE PASSWORD
-        ====================================== */
-
-        document.querySelectorAll(
-            ".toggle-password"
-        ).forEach(button => {
-
-            button.setAttribute(
-                "aria-pressed",
-                "false"
-            );
-
-            button.addEventListener("click", () => {
-
-                const input = $(button.dataset.target);
-
-                const visible =
-                    input.type === "password";
-
-                input.type = visible
-                    ? "text"
-                    : "password";
-
-                button.textContent = visible
-                    ? "Ẩn"
-                    : "Hiện";
-
-                button.setAttribute(
-                    "aria-pressed",
-                    String(visible)
-                );
-
-            });
-
-        });
-
-
-        function resetPasswordVisibility() {
-
-            document.querySelectorAll(
-                ".toggle-password"
-            ).forEach(button => {
-
-                $(button.dataset.target).type =
-                    "password";
-
-                button.textContent = "Hiện";
-
-                button.setAttribute(
-                    "aria-pressed",
-                    "false"
-                );
-
-            });
-
-        }
-
-        /* =====================================
-                   AUTH TABS
-        ====================================== */
-
-        function showTab(tab) {
-
-            const isLogin = tab === "login";
-            const isRegister = tab === "register";
-            const isGuest = tab === "guest";
-        
-            $("loginForm").classList.toggle(
-                "hidden", !isLogin
-            );
-        
-            $("registerForm").classList.toggle(
-                "hidden", !isRegister
-            );
-        
-            $("guestForm").classList.toggle(
-                "hidden", !isGuest
-            );
-        
-            $("loginTab").classList.toggle(
-                "active", isLogin
-            );
-        
-            $("registerTab").classList.toggle(
-                "active", isRegister
-            );
-        
-            $("guestTab").classList.toggle(
-                "active", isGuest
-            );
-        
-            $("authMessage").classList.add("hidden");
-        
-            resetPasswordVisibility();
-        
-            document.title = (
-                isLogin
-                    ? "Đăng nhập"
-                    : isRegister
-                        ? "Đăng ký"
-                        : "Khách"
-            ) + " | BreastCare AI";
-        
-        }
-
-        $("loginTab").onclick = () => {
-            if (!busy) {
-                showTab("login");
-            }
-        };
-        
-        $("registerTab").onclick = () => {
-            if (!busy) {
-                showTab("register");
-            }
-        };
-        
-        $("guestTab").onclick = () => {
-            if (!busy) {
-                showTab("guest");
-            }
-        };
-
-
-        /* =====================================
-                   NOTIFICATION
-        ====================================== */
-
-        function showMessage(message, type) {
-
-            const element = $("authMessage");
-
-            element.textContent = message;
-
-            element.className =
-                "auth-message " + type;
-
-        }
-
-
-        function hideMessage() {
-
-            $("authMessage").className =
-                "auth-message hidden";
-
-        }
-
-
-        function setBusy(value) {
-
-            busy = value;
-
-            $("loginTab").disabled = value;
-
-            $("registerTab").disabled = value;
-
-            $("guestTab").disabled = value;
-
-            $("guestBtn").disabled = value;
-
-            document.querySelectorAll(
-                ".auth-form button[type='submit']"
-            ).forEach(button => {
-
-                button.disabled = value;
-
-            });
-
-        }
-
-
-        /* =====================================
-                   API REQUEST
-        ====================================== */
-
-        async function sendRequest(url, body) {
-
-            const response = await fetch(url, {
-
-                method: "POST",
-
-                credentials: "same-origin",
-
-                headers: {
-
-                    "Content-Type": "application/json"
-
-                },
-
-                body: JSON.stringify(body)
-
-            });
-
-            let data;
-
-            try {
-
-                data = await response.json();
-
-            } catch (_) {
-
-                throw new Error(
-                    "Máy chủ trả về phản hồi không hợp lệ."
-                );
-
-            }
-
-            if (!response.ok) {
-
-                throw new Error(
-
-                    typeof data.detail === "string"
-
-                        ? data.detail
-
-                        : "Thông tin nhập chưa hợp lệ."
-
-                );
-
-            }
-
-            return data;
-
-        }
-
-
-        /* =====================================
-                   LOGIN
-        ====================================== */
-
-        $("loginForm").onsubmit = async event => {
-
-            event.preventDefault();
-
-            if (busy) return;
-
-            hideMessage();
-
-            const username =
-                $("loginUsername").value.trim();
-
-            const password =
-                $("loginPassword").value;
-
-            if (!username || !password) {
-
-                showMessage(
-                    "Vui lòng nhập đầy đủ thông tin.",
-                    "error"
-                );
-
-                return;
-
-            }
-
-            const button = event.currentTarget
-                .querySelector("button[type='submit']");
-
-            setBusy(true);
-
-            button.textContent = "Đang đăng nhập...";
-
-            try {
-
-                await sendRequest("/auth/login", {
-
-                    username: username,
-
-                    password: password
-
-                });
-
-                window.location.replace("/");
-
-            } catch (error) {
-
-                showMessage(
-                    error.message,
-                    "error"
-                );
-
-            } finally {
-
-                setBusy(false);
-
-                button.textContent = "Đăng nhập";
-
-            }
-
-        };
-
-
-        /* =====================================
-                   REGISTER
-        ====================================== */
-
-        $("registerForm").onsubmit = async event => {
-
-            event.preventDefault();
-
-            if (busy) return;
-
-            hideMessage();
-
-            const email =
-                $("fullName").value.trim().toLowerCase();
-
-            const username =
-                $("registerUsername").value.trim();
-
-            const password =
-                $("registerPassword").value;
-
-            const confirm =
-                $("confirmPassword").value;
-
-
-            // KIEM TRA GMAIL
-
-            if (!validateEmail(email)) {
-
-                showMessage(
-                    "Vui lòng nhập địa chỉ Gmail hợp lệ.",
-                    "error"
-                );
-
-                $("fullName").focus();
-
-                return;
-
-            }
-
-
-            // KIEM TRA TEN DANG NHAP
-
-            if (!validateUsername(username)) {
-
-                showMessage(
-                    "Tên đăng nhập từ 3–50 ký tự, "
-                    + "chỉ gồm chữ cái và số, "
-                    + "bắt buộc có ít nhất một chữ cái.",
-                    "error"
-                );
-
-                $("registerUsername").focus();
-
-                return;
-
-            }
-
-
-            // KIEM TRA MAT KHAU
-
-            if (!validatePassword(password)) {
-
-                showMessage(
-                    "Mật khẩu tối thiểu 12 ký tự, "
-                    + "phải có chữ cái, chữ số "
-                    + "và ký tự đặc biệt.",
-                    "error"
-                );
-
-                $("registerPassword").focus();
-
-                return;
-
-            }
-
-
-            // KIEM TRA XAC NHAN MAT KHAU
-
-            if (password !== confirm) {
-
-                showMessage(
-                    "Mật khẩu xác nhận không khớp.",
-                    "error"
-                );
-
-                $("confirmPassword").focus();
-
-                return;
-
-            }
-
-
-            const button = event.currentTarget
-                .querySelector("button[type='submit']");
-
-            setBusy(true);
-
-            button.textContent = "Đang tạo tài khoản...";
-
-            try {
-
-                await sendRequest("/auth/register", {
-
-                    full_name: email,
-
-                    username: username,
-
-                    password: password
-
-                });
-
-                $("registerForm").reset();
-
-                updateEmail();
-
-                updateUsername();
-
-                updatePasswordRules();
-
-                showTab("login");
-
-                $("loginUsername").value = username;
-
-                $("loginPassword").value = "";
-
-                showMessage(
-                    "Đăng ký thành công. Vui lòng đăng nhập.",
-                    "success"
-                );
-
-                $("loginPassword").focus();
-
-            } catch (error) {
-
-                showMessage(
-                    error.message,
-                    "error"
-                );
-
-            } finally {
-
-                setBusy(false);
-
-                button.textContent = "Tạo tài khoản";
-
-            }
-
-        };
-
-    /* =====================================
-                 GUEST MODE
-    ====================================== */
-    
-    $("guestBtn").onclick = async () => {
-    
-        if (busy) return;
-    
-        hideMessage();
-    
-        const button = $("guestBtn");
-    
-        setBusy(true);
-    
-        button.textContent = "Đang truy cập...";
-    
-        try {
-    
-            await sendRequest("/auth/guest", {});
-    
-            window.location.replace("/");
-    
-        } catch (error) {
-    
-            showMessage(
-                error.message,
-                "error"
-            );
-    
-        } finally {
-    
-            setBusy(false);
-    
-            button.textContent =
-                "Tiếp tục với tư cách khách";
-    
-        }
-    
-    };
-
-    </script>
-
-</body>
-
-</html>
+    )
