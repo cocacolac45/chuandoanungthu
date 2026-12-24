@@ -393,10 +393,10 @@ def login(payload: LoginRequest, request: Request):
         path="/"
     )
 
-        response.delete_cookie(
-            GUEST_COOKIE_NAME,
-            path="/"
-        )
+    response.delete_cookie(
+        GUEST_COOKIE_NAME,
+        path="/"
+    )
 
     return response
 
@@ -488,10 +488,10 @@ def logout(request: Request):
         "message": "Đăng xuất thành công."
     })
 
-        response.delete_cookie(
-            COOKIE_NAME,
-            path="/"
-        )
+    response.delete_cookie(
+        COOKIE_NAME,
+        path="/"
+    )
 
     response.delete_cookie(
         GUEST_COOKIE_NAME,
