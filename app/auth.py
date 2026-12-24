@@ -394,9 +394,9 @@ def login(payload: LoginRequest, request: Request):
     )
 
         response.delete_cookie(
-        GUEST_COOKIE_NAME,
-        path="/"
-    )
+            GUEST_COOKIE_NAME,
+            path="/"
+        )
 
     return response
 
@@ -489,9 +489,9 @@ def logout(request: Request):
     })
 
         response.delete_cookie(
-        COOKIE_NAME,
-        path="/"
-    )
+            COOKIE_NAME,
+            path="/"
+        )
 
     response.delete_cookie(
         GUEST_COOKIE_NAME,
